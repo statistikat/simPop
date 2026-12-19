@@ -7,7 +7,8 @@
 simCategorical(
   simPopObj,
   additional,
-  method = c("multinom", "distribution", "ctree", "cforest", "ranger", "xgboost", "tabicl2"),
+  method = c("multinom", "distribution", "ctree", "cforest", "ranger", "xgboost",
+    "tabicl2"),
   limit = NULL,
   censor = NULL,
   maxit = 500,
