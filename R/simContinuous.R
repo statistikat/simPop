@@ -445,6 +445,7 @@ generateValues_xgboost <- function(dataSample, dataPop, params) {
 
 genVals <- function(dataSample, dataPop, params, typ, response) {
   
+  if (typ == "tabicl2") return(tabiclContinuous(dataSample, dataPop, params))
   # unify level-set of predictors
   for ( i in params$predNames ) {
     dataSample[[i]] <- cleanFactor(dataSample[[i]])
@@ -477,7 +478,8 @@ genVals <- function(dataSample, dataPop, params, typ, response) {
 runModel <- function(dataS, dataP, params, typ) {
   x <- NULL
   strata <- params$strata
-  pp <- parallelParameters(nr_cpus=params$nr_cpus, nr_strata=length(levels(dataS[[strata]])))
+  pp <- if (typ == "tabicl2") list(parallel = FALSE) else
+    parallelParameters(nr_cpus=params$nr_cpus, nr_strata=length(levels(dataS[[strata]])))
   indStrata <- params$indStrata
   predNames <- params$predNames
   additional <- unique(c(params$additional, params$name, params$weight))
@@ -536,7 +538,7 @@ runModel <- function(dataS, dataP, params, typ) {
     if ( typ=="binary" ) {
       valuesCat <- unsplit(valuesCat, dataP[[strata]], drop=FALSE)
     }
-    if ( typ%in%c("poisson","lm","xgboost") ) {
+    if ( typ%in%c("poisson","lm","xgboost","tabicl2") ) {
       valuesCat <- unsplit(valuesCat, dataP[[strata]], drop=FALSE)
     }
     
@@ -552,8 +554,8 @@ runModel <- function(dataS, dataP, params, typ) {
     if ( any(res=="try-error") ) {
       stop(paste0("Error in estimating the linear model. Try to specify a more simple model!\n"))
     }
-    if (!typ %in% "xgboost"){
-      stop(paste0("Strata with type ", strata, "only implemented for typ xgboost, not",
+    if (!typ %in% c("xgboost", "tabicl2")){
+      stop(paste0("Strata with type ", strata, "only implemented for xgboost and tabicl2, not",
                   typ))
     }
   }
@@ -619,6 +621,8 @@ runModel <- function(dataS, dataP, params, typ) {
 #' for using multinomial log-linear models combined with random draws from the
 #' resulting categories, \code{"lm"}, for using (two-step) regression
 #' models combined with random error terms, \code{"poisson"} for using Poisson regression for count variables, and \code{"xgboost"} for using XGBoost.
+#' Use \code{"tabicl2"} for TabICL2 regression on the
+#' original scale without trimming. See \code{zeros} and \code{residuals}.
 #' @param zeros a logical indicating whether the variable specified by
 #' \code{additional} is semi-continuous, i.e., contains a considerable amount
 #' of zeros. If \code{TRUE} and \code{method} is \code{"multinom"}, a separate
@@ -626,6 +630,12 @@ runModel <- function(dataS, dataP, params, typ) {
 #' \code{method} is \code{"lm"}, a two-step model is applied. The first step
 #' thereby uses a log-linear or multinomial log-linear model (see
 #' \dQuote{Details}).
+#' For \code{"tabicl2"}, the default \code{TRUE} fits a classifier for
+#' zero versus nonzero responses in each group with both outcomes. A Bernoulli
+#' draw determines which people receive zero. The regression uses only nonzero
+#' training responses (including negative values) and predicts for the remaining
+#' people. The negative magnitude fit can pool groups (see \code{min_negative}).
+#' Set \code{zeros = FALSE} to fit a single regression on all responses.
 #' @param breaks an optional numeric vector; if multinomial models are
 #' computed, this can be used to supply two or more break points for
 #' categorizing the variable specified by \code{additional}. If \code{NULL},
@@ -687,6 +697,13 @@ runModel <- function(dataS, dataP, params, typ) {
 #' whether the random error terms should be obtained by draws from the
 #' residuals. If \code{FALSE}, they are drawn from a normal distribution
 #' (median and MAD of the residuals are used as parameters).
+#' For \code{method = "tabicl2"}, the default \code{TRUE} draws one
+#' value per person from the conditional predictive distribution. The draw
+#' uses a uniform probability and linear interpolation between the model's
+#' predicted quantiles. Probabilities outside the grid use the nearest
+#' endpoint. Use \code{seed} for reproducible draws and \code{residuals = FALSE}
+#' for conditional mean predictions. With \code{zeros = TRUE}, the zero
+#' indicator and, if requested, the sign are sampled in either case.
 #' @param keep logical; if multinomial models are computed, this indicates
 #' whether the simulated categories should be stored as a variable in the
 #' resulting population data. If \code{TRUE}, the corresponding column name is
@@ -728,7 +745,42 @@ runModel <- function(dataS, dataP, params, typ) {
 #' number generator to be restored.
 #' @param verbose (logical) if \code{TRUE}, additional output is written to the promt
 #' @param by defining which variable to use as split up variable of the estimation. Defaults to the strata variable.
-#' @param model_params adding optional parameter to the model, at the moment only implemented for xgboost hyperparameters
+#' Use \code{by = "none"} to pool groups for XGBoost or TabICL2.
+#' @param model_params NULL or a named list of XGBoost or TabICL2 parameters.
+#' TabICL2 requires VIM with \code{vimpute_spec("tabicl2")}, its optional
+#' mlr3 dependencies, reticulate and Python 3.10 or later with
+#' \code{tabicl[finetune]==2.2.0} and pandas. For example, use
+#' \code{model_params = list(device = "cpu", n_estimators = 4L)}.
+#' Use \code{python} to select the interpreter and \code{finetune = TRUE}
+#' to enable fine-tuning. For local checkpoints, use \code{model_path} for
+#' regression and \code{zero_model_path} for both classifiers. Other
+#' parameters apply to all stages. Model weights may download on first use.
+#' TabICL2 fits groups sequentially. Since the learner has no weight argument,
+#' simPop approximates survey weighting by systematic resampling within each
+#' fit, ordered by response. The training size equals the number of eligible
+#' rows with positive weights. Equal weights preserve those rows unchanged.
+#' Set \code{seed} to reproduce resampling. Rare outcomes may be omitted.
+#' @param negatives logical, only for \code{method = "tabicl2"} with
+#' \code{zeros = TRUE}. Set \code{negatives = TRUE} to simulate zeros first,
+#' then classify nonzero responses as negative or positive, and finally
+#' regress absolute values separately for each sign. Only signs present in
+#' the weighted training group are generated. A constant magnitude in the
+#' local or pooled training data is reused.
+#' Nonpositive magnitude predictions are replaced by the smallest observed
+#' magnitude of that sign. The default \code{FALSE} uses a single regression
+#' for both signs.
+#' @param min_negative non-negative integer, used only with \code{negatives = TRUE}.
+#' Groups with fewer than this many finite negative observations with positive
+#' survey weight use a single TabICL2 magnitude regression fitted on the negative
+#' observations from all groups. With the default of 2, only groups with exactly
+#' one eligible negative observation use the pooled fit. Counts precede resampling.
+#' The pooled regression adds the grouping variable selected by \code{by}
+#' to the specified predictors. It resamples the combined negative
+#' observations according to their survey weights. Zero status, sign and positive
+#' magnitudes are still modeled locally. Groups without negative observations
+#' cannot generate losses. Pooling is skipped when only one group has losses
+#' or when \code{by = "none"}. Set \code{min_negative = 0} to disable pooling.
+#' Small pools can still reproduce observed amounts.
 #' @return An object of class \code{\linkS4class{simPopObj}} containing survey
 #' data as well as the simulated population data including the continuous
 #' variable specified by \code{additional} and possibly simulated categories
@@ -772,7 +824,7 @@ runModel <- function(dataS, dataP, params, typ) {
 #' }
 #'
 simContinuous <- function(simPopObj, additional = "netIncome",
-  method = c("multinom", "lm","poisson", "xgboost"), zeros = TRUE,
+  method = c("multinom", "lm","poisson", "xgboost", "tabicl2"), zeros = TRUE,
   breaks = NULL, lower = NULL, upper = NULL,
   equidist = TRUE, probs = NULL, gpd = TRUE,
   threshold = NULL, est = "moments", limit = NULL,
@@ -781,7 +833,8 @@ simContinuous <- function(simPopObj, additional = "netIncome",
   maxit = 500, MaxNWts = 1500,
   tol = .Machine$double.eps^0.5,
   nr_cpus=NULL, eps = NULL, regModel="basic", byHousehold=NULL,
-  imputeMissings=FALSE, seed, verbose=FALSE,by="strata", model_params=NULL) {
+  imputeMissings=FALSE, seed, verbose=FALSE,by="strata", model_params=NULL,
+  negatives = FALSE, min_negative = 2L) {
 
   x <- hhid <- vals <- id <- V1 <- randId <- optional_params <- NULL
 
@@ -795,7 +848,7 @@ simContinuous <- function(simPopObj, additional = "netIncome",
   pop <- simPopObj@pop
   basic <- simPopObj@basicHHvars
   if(by %in% c("strata", "none")){
-    if(by == "none" & method[1] != "xgboost"){
+    if(by == "none" & !method[1] %in% c("xgboost", "tabicl2")){
       stop(paste0("by \"none\" not implemented for method ", method[1]))
     }
     strata <- samp@strata
@@ -835,7 +888,33 @@ simContinuous <- function(simPopObj, additional = "netIncome",
 
   method <- match.arg(method)
   zeros <- isTRUE(zeros)
+  if (!is.logical(negatives) || length(negatives) != 1L || is.na(negatives)) {
+    stop("'negatives' must be TRUE or FALSE.")
+  }
+  if (negatives && (method != "tabicl2" || !zeros)) {
+    stop("'negatives = TRUE' requires method = 'tabicl2' and zeros = TRUE.")
+  }
+  if (negatives && (!is.numeric(min_negative) || length(min_negative) != 1L ||
+      !is.finite(min_negative) || min_negative < 0 || min_negative != floor(min_negative))) {
+    stop("'min_negative' must be a non-negative integer.")
+  }
   log <- isTRUE(log)
+  if (method == "tabicl2") {
+    # Classifier and regressor checkpoints are not interchangeable.
+    zero_path <- NULL
+    if (is.list(model_params)) {
+      zero_path <- model_params[["zero_model_path"]]
+      model_params[["zero_model_path"]] <- NULL
+    }
+    learner <- tabiclLearner("regr", model_params)
+    classifier <- NULL
+    if (negatives || (zeros && any(dataS[[additional]] == 0, na.rm = TRUE))) {
+      zero_params <- model_params
+      zero_params$model_path <- zero_path
+      classifier <- tabiclLearner("classif", zero_params)
+    }
+    alpha <- NULL
+  }
   if(log&&method %in% c("poisson", "xgboost")){
     log <- FALSE
     warning(paste0("For ", method," regression the log=TRUE parameter is ignored and the numeric variable is not transformed."))
@@ -930,6 +1009,8 @@ simContinuous <- function(simPopObj, additional = "netIncome",
       }
       breaks <- getBreaks(additionalS, weights=weights, zeros, lower, upper, equidist, probs)
     }
+  } else if (method == "tabicl2") {
+    useMultinom <- useLogit <- FALSE
   } else {
     if(method=="lm"){
       useLm <- TRUE
@@ -1183,7 +1264,16 @@ simContinuous <- function(simPopObj, additional = "netIncome",
     valuesCat <- runModel(dataS, dataP, params, typ="binary")
   }
 
-  if ( useLm || usePoisson || useXgboost) {
+  if (method == "tabicl2") {
+    params <- list(learner = learner, classifier = classifier, negatives = negatives,
+                   min_negative = min_negative,
+                   name = additional, weight = weight,
+                   residuals = residuals,
+                   strata = strata, by = by,
+                   predNames = predNames, indStrata = indStrata,
+                   verbose = verbose)
+    values <- tabiclRunContinuous(dataS, dataP, params)
+  } else if ( useLm || usePoisson || useXgboost) {
     ## some preparations
     if ( useMultinom ) {
       catLm <- names(tcat)[ncat]  # category for positive values

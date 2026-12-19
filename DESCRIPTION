@@ -38,6 +38,7 @@ Imports:
     xgboost (>= 3.1.2.1),
     partykit
 Suggests:
+    mlr3,
     haven,
     microbenchmark,
     stringr,
@@ -96,6 +97,7 @@ Collate:
     'spTable.R'
     'specifyInput.R'
     'sprague.R'
+    'tabicl2.R'
     'tableWt.R'
     'utility.R'
     'utils.R'

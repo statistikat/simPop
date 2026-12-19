@@ -7,7 +7,7 @@
 simContinuous(
   simPopObj,
   additional = "netIncome",
-  method = c("multinom", "lm", "poisson", "xgboost"),
+  method = c("multinom", "lm", "poisson", "xgboost", "tabicl2"),
   zeros = TRUE,
   breaks = NULL,
   lower = NULL,
@@ -35,7 +35,9 @@ simContinuous(
   seed,
   verbose = FALSE,
   by = "strata",
-  model_params = NULL
+  model_params = NULL,
+  negatives = FALSE,
+  min_negative = 2L
 )
 }
 \arguments{
@@ -50,7 +52,9 @@ Currently, only one additional variable can be simulated at a time.}
 simulating the continuous variable. Accepted values are \code{"multinom"},
 for using multinomial log-linear models combined with random draws from the
 resulting categories, \code{"lm"}, for using (two-step) regression
-models combined with random error terms, \code{"poisson"} for using Poisson regression for count variables, and \code{"xgboost"} for using XGBoost.}
+models combined with random error terms, \code{"poisson"} for using Poisson regression for count variables, and \code{"xgboost"} for using XGBoost.
+Use \code{"tabicl2"} for TabICL2 regression on the
+original scale without trimming. See \code{zeros} and \code{residuals}.}
 
 \item{zeros}{a logical indicating whether the variable specified by
 \code{additional} is semi-continuous, i.e., contains a considerable amount
@@ -58,7 +62,13 @@ of zeros. If \code{TRUE} and \code{method} is \code{"multinom"}, a separate
 factor level for zeros in the response is used. If \code{TRUE} and
 \code{method} is \code{"lm"}, a two-step model is applied. The first step
 thereby uses a log-linear or multinomial log-linear model (see
-\dQuote{Details}).}
+\dQuote{Details}).
+For \code{"tabicl2"}, the default \code{TRUE} fits a classifier for
+zero versus nonzero responses in each group with both outcomes. A Bernoulli
+draw determines which people receive zero. The regression uses only nonzero
+training responses (including negative values) and predicts for the remaining
+people. The negative magnitude fit can pool groups (see \code{min_negative}).
+Set \code{zeros = FALSE} to fit a single regression on all responses.}
 
 \item{breaks}{an optional numeric vector; if multinomial models are
 computed, this can be used to supply two or more break points for
@@ -132,7 +142,14 @@ is suppressed.}
 \item{residuals}{logical; if \code{method} is \code{"lm"}, this indicates
 whether the random error terms should be obtained by draws from the
 residuals. If \code{FALSE}, they are drawn from a normal distribution
-(median and MAD of the residuals are used as parameters).}
+(median and MAD of the residuals are used as parameters).
+For \code{method = "tabicl2"}, the default \code{TRUE} draws one
+value per person from the conditional predictive distribution. The draw
+uses a uniform probability and linear interpolation between the model's
+predicted quantiles. Probabilities outside the grid use the nearest
+endpoint. Use \code{seed} for reproducible draws and \code{residuals = FALSE}
+for conditional mean predictions. With \code{zeros = TRUE}, the zero
+indicator and, if requested, the sign are sampled in either case.}
 
 \item{keep}{logical; if multinomial models are computed, this indicates
 whether the simulated categories should be stored as a variable in the
@@ -184,9 +201,46 @@ number generator to be restored.}
 
 \item{verbose}{(logical) if \code{TRUE}, additional output is written to the promt}
 
-\item{by}{defining which variable to use as split up variable of the estimation. Defaults to the strata variable.}
+\item{by}{defining which variable to use as split up variable of the estimation. Defaults to the strata variable.
+Use \code{by = "none"} to pool groups for XGBoost or TabICL2.}
 
-\item{model_params}{adding optional parameter to the model, at the moment only implemented for xgboost hyperparameters}
+\item{model_params}{NULL or a named list of XGBoost or TabICL2 parameters.
+TabICL2 requires VIM with \code{vimpute_spec("tabicl2")}, its optional
+mlr3 dependencies, reticulate and Python 3.10 or later with
+\code{tabicl[finetune]==2.2.0} and pandas. For example, use
+\code{model_params = list(device = "cpu", n_estimators = 4L)}.
+Use \code{python} to select the interpreter and \code{finetune = TRUE}
+to enable fine-tuning. For local checkpoints, use \code{model_path} for
+regression and \code{zero_model_path} for both classifiers. Other
+parameters apply to all stages. Model weights may download on first use.
+TabICL2 fits groups sequentially. Since the learner has no weight argument,
+simPop approximates survey weighting by systematic resampling within each
+fit, ordered by response. The training size equals the number of eligible
+rows with positive weights. Equal weights preserve those rows unchanged.
+Set \code{seed} to reproduce resampling. Rare outcomes may be omitted.}
+
+\item{negatives}{logical, only for \code{method = "tabicl2"} with
+\code{zeros = TRUE}. Set \code{negatives = TRUE} to simulate zeros first,
+then classify nonzero responses as negative or positive, and finally
+regress absolute values separately for each sign. Only signs present in
+the weighted training group are generated. A constant magnitude in the
+local or pooled training data is reused.
+Nonpositive magnitude predictions are replaced by the smallest observed
+magnitude of that sign. The default \code{FALSE} uses a single regression
+for both signs.}
+
+\item{min_negative}{non-negative integer, used only with \code{negatives = TRUE}.
+Groups with fewer than this many finite negative observations with positive
+survey weight use a single TabICL2 magnitude regression fitted on the negative
+observations from all groups. With the default of 2, only groups with exactly
+one eligible negative observation use the pooled fit. Counts precede resampling.
+The pooled regression adds the grouping variable selected by \code{by}
+to the specified predictors. It resamples the combined negative
+observations according to their survey weights. Zero status, sign and positive
+magnitudes are still modeled locally. Groups without negative observations
+cannot generate losses. Pooling is skipped when only one group has losses
+or when \code{by = "none"}. Set \code{min_negative = 0} to disable pooling.
+Small pools can still reproduce observed amounts.}
 }
 \value{
 An object of class \code{\linkS4class{simPopObj}} containing survey

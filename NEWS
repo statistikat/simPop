@@ -1,3 +1,17 @@
+Changes in development
+  * Added method "tabicl2" to simCategorical() and simContinuous() via VIM,
+    with systematic resampling to account for survey weights.
+  * simContinuous() samples TabICL2 predictive quantiles by default.
+    With zeros = TRUE, a separate TabICL2 classifier simulates exact zeros
+    before regression on nonzero values. Set zeros = FALSE for one-stage
+    regression and residuals = FALSE for conditional mean predictions.
+  * Set negatives = TRUE with zeros = TRUE for three-stage TabICL2
+    simulation of zero status, sign and absolute value. With the default
+    min_negative = 2, groups with one eligible negative observation
+    use a pooled regression for loss amounts. The regression includes
+    the grouping variable as a predictor. Set min_negative = 0 to disable
+    pooling.
+
 Changes in simPop version 2.1.2
   * use `partykit::ctree()` and `partykit::cforest()` addressing issue #22
 

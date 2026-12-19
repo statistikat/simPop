@@ -1,4 +1,9 @@
 generateValues <- function(dataSample, dataPop, params) {
+  if (params$method == "tabicl2") {
+    if (!nrow(dataPop)) return(character())
+    if (!nrow(dataSample)) stop("No complete TabICL2 training rows in this group.")
+    dataSample <- tabiclTrainingRows(dataSample, params$w, params$cur.var)
+  }
   if ( !nrow(dataSample) ) {
     return(character())
   }
@@ -14,6 +19,7 @@ generateValues <- function(dataSample, dataPop, params) {
   limit <- params$limit[[cur.var]]
   censor <- params$censor[[cur.var]]
   if(nrow(dataSample[!duplicated(dataSample[,cur.var,with=FALSE])])==1){
+    if (meth == "tabicl2") return(rep(as.character(dataSample[[cur.var]][1]), nrow(dataPop)))
     invisible(unlist(head(dataSample[,cur.var,with=FALSE],1)))
   }else{
     # temporarily recode response vector
@@ -45,7 +51,7 @@ generateValues <- function(dataSample, dataPop, params) {
     # fit multinomial model
     # command needs to be constructed as string
     # this is actually a pretty ugly way of fitting the model
-    mod <- eval(parse(text=formula.cmd))  # fitted model
+    if (meth != "tabicl2") mod <- eval(parse(text=formula.cmd))
 
     # predict probabilities
     if ( length(exclude) == 0 ) {
@@ -60,7 +66,9 @@ generateValues <- function(dataSample, dataPop, params) {
       }
     }
 
-    if ( meth %in% "multinom" ) {
+    if (meth == "tabicl2") {
+      probs <- tabiclPredict(params$learner, dataSample, newdata, cur.var)
+    } else if ( meth %in% "multinom" ) {
       probs <- predict(mod, newdata=newdata, type="probs")
       if(!inherits(probs,"matrix")){
         probs <- cbind(1-probs, probs) 
@@ -94,7 +102,7 @@ generateValues <- function(dataSample, dataPop, params) {
 
     # ensure code works for missing levels of response
     ind <- as.integer(which(table(dataSample[[cur.var]]) > 0))
-    if( length(ind) > 2 && (nrow(grid)-length(exclude)) == 1 ) {
+    if( meth != "tabicl2" && length(ind) > 2 && (nrow(grid)-length(exclude)) == 1 ) {
       probs <- t(probs)
     }
 
@@ -207,6 +215,7 @@ generateValues_distribution <- function(dataSample, dataPop, params) {
 #' \code{"cforest"}  for using random forest (implementation in package party)
 #' \code{"ranger"}  for using random forest (implementation in package ranger)
 #' \code{"xgboost"}  for using xgboost (implementation in package xgboost)
+#' \code{"tabicl2"} for sampling from TabICL2 class probabilities.
 #' @param limit if \code{method} is \code{"multinom"}, this can be used to
 #' account for structural zeros. If only one additional variable is requested,
 #' a named list of lists should be supplied. The names of the list components
@@ -257,6 +266,17 @@ generateValues_distribution <- function(dataSample, dataPop, params) {
 #' @param verbose set to TRUE if additional print output should be shown.
 #' @param by defining which variable to use as split up variable of the estimation. Defaults to the strata variable.
 #' @param model_params NULL or a named list which can contain model specific parameters which will be passed onto the function call for the respective model.
+#' TabICL2 requires VIM with \code{vimpute_spec("tabicl2")}, its optional
+#' mlr3 dependencies, reticulate and Python 3.10 or later with
+#' \code{tabicl[finetune]==2.2.0} and pandas. For example, use
+#' \code{model_params = list(device = "cpu", n_estimators = 4L)}.
+#' Use \code{python} to select the interpreter and \code{finetune = TRUE}
+#' to enable fine-tuning. Model weights may download on first use.
+#' TabICL2 fits groups sequentially. Since the learner has no weight argument,
+#' simPop approximates survey weighting by systematic resampling within each
+#' fit, ordered by response. The training size equals the number of eligible
+#' rows with positive weights. Equal weights preserve those rows unchanged.
+#' Set \code{seed} to reproduce resampling. Rare outcomes may be omitted.
 #' @return An object of class \code{\linkS4class{simPopObj}} containing survey
 #' data as well as the simulated population data including the categorical
 #' variables specified by argument \code{additional}.
@@ -284,7 +304,7 @@ generateValues_distribution <- function(dataSample, dataPop, params) {
 #' simPop
 #' }
 simCategorical <- function(simPopObj, additional,
-    method = c("multinom", "distribution","ctree","cforest","ranger","xgboost"),
+    method = c("multinom", "distribution","ctree","cforest","ranger","xgboost","tabicl2"),
     limit = NULL, censor = NULL, maxit = 500, MaxNWts = 1500,
     eps = NULL, nr_cpus = NULL, regModel = NULL, seed = 1,
     verbose = FALSE,by = "strata",model_params = NULL) {
@@ -340,7 +360,9 @@ simCategorical <- function(simPopObj, additional,
       regModel <- rep("basic", length(additional))
     }
     param.cmd <- NULL
-    if(!is.null(model_params)){
+    if (method == "tabicl2") {
+      learner <- tabiclLearner("classif", model_params)
+    } else if(!is.null(model_params)){
       if(!(is.list(model_params) & !is.null(names(model_params)))){
         stop("Parameter model_params must be a named list where each entry refers to a parameter of the model chosen by `method`")
       }
@@ -374,7 +396,8 @@ simCategorical <- function(simPopObj, additional,
     stop(curStrata," is defined as by variable, but not in the population data set.")
   }
   nr_strata <- length(levels(data_sample[[curStrata]]))
-  pp <- parallelParameters(nr_cpus=nr_cpus, nr_strata=nr_strata)
+  pp <- if (method == "tabicl2") list(parallel = FALSE) else
+    parallelParameters(nr_cpus=nr_cpus, nr_strata=nr_strata)
   parallel <- pp$parallel
   nr_cores <- pp$nr_cores
   have_win <- pp$have_win; rm(pp)
@@ -639,13 +662,14 @@ simCategorical <- function(simPopObj, additional,
 
     # generate values of new variable
     params <- list()
+    if (method == "tabicl2") params$learner <- learner
     params$method <- method
     params$cur.var <- i
     params$excludeLevels <- excludeLevels
     params$hasNewLevels <- hasNewLevels
     params$newLevels <- newLevels
     params$w <- dataS@weight
-    params$formula.cmd <- formula.cmd
+    if (method != "tabicl2") params$formula.cmd <- formula.cmd
     params$eps <- eps
     params$limit <- limit
     params$censor <- censor

@@ -7,7 +7,7 @@
 simCategorical(
   simPopObj,
   additional,
-  method = c("multinom", "distribution", "ctree", "cforest", "ranger", "xgboost"),
+  method = c("multinom", "distribution", "ctree", "cforest", "ranger", "xgboost", "tabicl2"),
   limit = NULL,
   censor = NULL,
   maxit = 500,
@@ -38,7 +38,8 @@ conditional distributions of their multivariate realizations).
 \code{"ctree"}  for using Classification trees
 \code{"cforest"}  for using random forest (implementation in package party)
 \code{"ranger"}  for using random forest (implementation in package ranger)
-\code{"xgboost"}  for using xgboost (implementation in package xgboost)}
+\code{"xgboost"}  for using xgboost (implementation in package xgboost)
+\code{"tabicl2"} for sampling from TabICL2 class probabilities.}
 
 \item{limit}{if \code{method} is \code{"multinom"}, this can be used to
 account for structural zeros. If only one additional variable is requested,
@@ -98,7 +99,18 @@ number generator to be restored.}
 
 \item{by}{defining which variable to use as split up variable of the estimation. Defaults to the strata variable.}
 
-\item{model_params}{NULL or a named list which can contain model specific parameters which will be passed onto the function call for the respective model.}
+\item{model_params}{NULL or a named list which can contain model specific parameters which will be passed onto the function call for the respective model.
+TabICL2 requires VIM with \code{vimpute_spec("tabicl2")}, its optional
+mlr3 dependencies, reticulate and Python 3.10 or later with
+\code{tabicl[finetune]==2.2.0} and pandas. For example, use
+\code{model_params = list(device = "cpu", n_estimators = 4L)}.
+Use \code{python} to select the interpreter and \code{finetune = TRUE}
+to enable fine-tuning. Model weights may download on first use.
+TabICL2 fits groups sequentially. Since the learner has no weight argument,
+simPop approximates survey weighting by systematic resampling within each
+fit, ordered by response. The training size equals the number of eligible
+rows with positive weights. Equal weights preserve those rows unchanged.
+Set \code{seed} to reproduce resampling. Rare outcomes may be omitted.}
 }
 \value{
 An object of class \code{\linkS4class{simPopObj}} containing survey
