@@ -32,7 +32,17 @@ jobs:
           needs: coverage
 
       - name: Test coverage
-        run: covr::to_cobertura(covr::package_coverage(), filename = "coverage.xml")
+        run: |
+          coverage <- covr::package_coverage()
+          lines <- covr::tally_coverage(coverage, by = "line")
+          tabicl <- subset(lines, filename == "R/tabicl2.R")
+          cat("TabICL2 lines covered:", sum(tabicl$value > 0), "of", nrow(tabicl), "\n")
+          # The standalone helper tests can pass even when the learner tests skip.
+          required <- c("tabiclPredict", "tabiclRunContinuous")
+          if (!all(required %in% tabicl$functions[tabicl$value > 0])) {
+            stop("TabICL2 integration tests did not exercise the learners. Check VIM and mlr3 dependencies.")
+          }
+          covr::to_cobertura(coverage, filename = "coverage.xml")
         shell: Rscript {0}
 
       - name: Upload coverage to Codecov

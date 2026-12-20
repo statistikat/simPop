@@ -7,6 +7,31 @@ expect_equal(simPop:::tabiclDraw(q[1, , drop = FALSE], 0.5), 20)
 expect_error(simPop:::tabiclDraw(q, 0.5), "quantiles")
 expect_error(simPop:::tabiclDraw(matrix(c(1, NA_real_), 1), 0.5), "quantiles")
 
+rows <- simPop:::tabiclTrainingRows
+tiny <- data.table::data.table(y = c(2, 1, 3), w = c(1, 1, 0))
+expect_equal(rows(tiny, "w", "y")$y, c(2, 1))
+for (bad in c(-1, NA, Inf, 0)) {
+  tiny$w <- c(0, bad, 0)
+  expect_error(rows(tiny, "w", "y"), "weight")
+}
+
+# Eligibility counts distinct training rows before weighted resampling.
+donors <- data.table::data.table(y = c(-1, -2, -Inf, NA, -5, 0, 7),
+                                 w = c(0, 1, 1, 1, 10, 1, 1))
+expect_identical(simPop:::tabiclNegativeRows(donors, list(name = "y", weight = "w")),
+                 c(2L, 5L))
+expect_identical(simPop:::tabiclNegativeRows(donors, list(name = "y")), c(1L, 2L, 5L))
+
+# Empty population strata need no fit. A populated stratum needs training data.
+empty <- data.table::data.table(x = numeric(), y = numeric())
+target <- data.table::data.table(x = 1:2)
+opts <- list(method = "tabicl2", name = "y", cur.var = "y", predNames = "x")
+expect_identical(simPop:::generateValues(empty, empty, opts), character())
+expect_error(simPop:::generateValues(empty, target, opts), "No complete TabICL2 training rows")
+expect_identical(simPop:::tabiclContinuous(empty, empty, opts), numeric())
+missing_y <- data.table::data.table(x = 1:3, y = c(NA_real_, Inf, -Inf))
+expect_error(simPop:::tabiclContinuous(missing_y, target, opts), "No finite TabICL2 responses")
+
 # Exercise VIM's real learners without loading Python or downloading weights.
 deps <- c("mlr3", "mlr3learners", "mlr3pipelines", "mlr3tuning", "paradox", "R6", "future")
 if ("vimpute_spec" %in% getNamespaceExports("VIM") &&
@@ -54,6 +79,26 @@ if ("vimpute_spec" %in% getNamespaceExports("VIM") &&
     delta <- drawIncome(3, by) - popData(a)$age
     expect_true(all(delta >= 0 & delta <= 1) && any(delta > 0 & delta < 1))
   }
+  # One unique predictor combination per stratum still yields one row
+  # of three probabilities. Character predictors must reach VIM as factors.
+  one_grid <- s
+  one_grid@sample@data$sex <- as.character(sampleData(s)$sex)
+  one_grid@pop@data$sex <- rep("f", nrow(popData(s)))
+  one_grid@pop@data$age <- ifelse(popData(s)$region == "a", 1L, 20L)
+  single <- simCategorical(one_grid, "group", method = "tabicl2", model_params = params)
+  expect_equal(as.character(popData(single)$group),
+               ifelse(popData(single)$region == "a", "z", "x"))
+  expect_identical(levels(popData(single)$group), levels(d$group))
+
+  # An entire stratum can lose its training rows after missing-value filtering.
+  incomplete <- s
+  incomplete@sample@data$group[d$region == "a"] <- NA
+  incomplete@sample@data$income[d$region == "a"] <- NA_real_
+  expect_error(simCategorical(incomplete, "group", method = "tabicl2", model_params = params),
+               "No complete TabICL2 training rows")
+  expect_error(simContinuous(incomplete, "income", method = "tabicl2", model_params = params),
+               "No finite TabICL2 responses")
+
   # Constant responses within a group need no estimator.
   d$group <- d$region
   d$income <- as.numeric(d$region)
@@ -73,6 +118,10 @@ if ("vimpute_spec" %in% getNamespaceExports("VIM") &&
     popData(simCategorical(s, "group", method = "tabicl2",
                            model_params = params, seed = seed))$group
   }
+  limited <- simCategorical(s, "group", method = "tabicl2", model_params = params,
+                            limit = list(sex = list(f = "y", m = "x")))
+  expect_equal(as.character(popData(limited)$group),
+               ifelse(popData(limited)$sex == "f", "y", "x"))
   expect_identical(draw(4), draw(4))
   expect_false(identical(draw(4), draw(5)))
   expect_error(simCategorical(s, "group", method = "tabicl2", model_params = list(2L)),
@@ -153,6 +202,13 @@ if ("vimpute_spec" %in% getNamespaceExports("VIM") &&
     expect_equal(y == 0, age <= 10)
     expect_true(all(abs(y[age > 10] - age[age > 10]) <= 1))
   }
+  # Even with variable training responses, an all-zero draw must skip regression.
+  params$tabicl_module$TabICLClassifier <- function(...) {
+    list(classes_ = c("nonzero", "zero"), fit = function(x, y) NULL,
+         predict_proba = function(x) cbind(rep(0, nrow(x)), rep(1, nrow(x))))
+  }
+  expect_identical(twoStage(mixed), numeric(nrow(popData(mixed))))
+
   # Random classification is seed-controlled even with constant nonzero values.
   params$tabicl_module$TabICLClassifier <- function(...) {
     list(classes_ = c("nonzero", "zero"), fit = function(x, y) NULL,
@@ -329,13 +385,5 @@ if ("vimpute_spec" %in% getNamespaceExports("VIM") &&
   expect_equal(unique(weighted_values[weighted_values < 0]), -mean(fits[[1]]))
   for (bad in list(-1, NA, Inf, 1.5, c(1, 2))) {
     expect_error(pooled(bad), "min_negative")
-  }
-
-  rows <- simPop:::tabiclTrainingRows
-  tiny <- data.table::data.table(y = c(2, 1, 3), w = c(1, 1, 0))
-  expect_equal(rows(tiny, "w", "y")$y, c(2, 1))
-  for (bad in c(-1, NA, Inf, 0)) {
-    tiny$w <- c(0, bad, 0)
-    expect_error(rows(tiny, "w", "y"), "weight")
   }
 }

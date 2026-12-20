@@ -39,6 +39,9 @@ Imports:
     partykit
 Suggests:
     mlr3,
+    mlr3learners,
+    mlr3pipelines,
+    mlr3tuning,
     haven,
     microbenchmark,
     stringr,
