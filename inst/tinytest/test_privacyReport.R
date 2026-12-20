@@ -74,6 +74,18 @@ if (!requireNamespace("riskutility", quietly = TRUE)) {
                         compute = c("disco", "disdio"))
   expect_equal(as.numeric(near$summary$value), c(0,0,0))
 
+  # Three synthetic rows match original key-target pairs. Only a gives
+  # an unambiguous prediction. b is mixed and c has no synthetic match.
+  old <- data.frame(k = c("a","b","c"), t = c("yes","yes","no"))
+  syn <- data.frame(k = c("a","a","b","b","d"), t = c("yes","yes","yes","no","no"))
+  expect_equal(riskutility::disco(old, syn, "k", "t")$n_disco, 3)
+  migration <- privacyReport(old, "k", "t", syn, compute = c("repu","disco","disdio","dcap"))
+  refs <- setNames(migration$summary$reference, migration$summary$metric)
+  expect_equal(unname(refs[c("repU","Singleton copies","DiSCO","DiSDiO")]),
+               c("0/3","4/5","1/3","1/3"))
+  caps <- setNames(as.numeric(migration$summary$value), migration$summary$metric)
+  expect_equal(unname(caps[c("CAP","DCAP")]), c(0.75,0.15))
+
   # Exercise the complete report on unequal original and synthetic sizes.
   # The independent holdout has the same size as the training data.
   set.seed(17)

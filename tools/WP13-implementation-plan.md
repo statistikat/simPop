@@ -77,14 +77,14 @@ the unweighted, unadjusted comparison. Do not assign new safety cutoffs.
 ## Verification results
 
 [Draft riskutility PR 5](https://github.com/matthias-da/riskutility/pull/5)
-targets main from codex/wp13-disclosure at b9b6e7b. GitHub listed no CI checks
+targets main from codex/wp13-disclosure. The initial checks used b9b6e7b. GitHub listed no CI checks
 when the PR was verified.
 
 - The full riskutility suite had 5,539 passing expectations, zero errors or
   failures, 83 skips and 31 warnings. All 41 new expectations passed.
   Optional synthpop comparison tests were skipped. The changed help files
   passed tools::checkRd.
-- All 47 simPop privacyReport checks passed separately with the proposed
+- The initial 47 simPop privacyReport checks passed separately with the proposed
   branch, upstream 0.3.0 and CRAN 0.2.0. The missing-dependency test passed.
   On 45 seeded examples with numeric, factor and character targets, the
   proposed branch and the 0.2.0 compatibility path agreed on values,
@@ -109,12 +109,42 @@ when the PR was verified.
 | Synthetic modal baseline | 0.408094 |
 | DCAP | 0.138382 |
 
-## Review before merging
+## Pre-merge review
 
-- Confirm that users of the old DiSCO report row know its denominator
-  changed. Legacy synthetic-record fields remain in riskutility.
-- Review whether the intended disclosure scenario calls for distinct-key
-  rates, logical exclusions or survey weights. The current measures count
-  records, apply no logical exclusions and use no weights.
-- Run the optional synthpop comparisons with the desired synthpop version
-  before claiming equivalence to a specific release.
+- [x] Document the DiSCO migration in the help and NEWS. The riskutility
+  0.2.0 report counted synthetic rows matching any original key and target.
+  The new report counts correctly inferred original rows and divides by
+  eligible original size. The old count cannot be converted by rescaling.
+- [x] Retain the unweighted, record-level scenario. It estimates the share
+  of eligible sample records exposed under exact key matching. A distinct-key
+  ratio would give rare and common classes equal influence. Survey weights
+  would change the target to a population estimate. Logical exclusions would
+  require explicit rules about which predictions an attacker already knows.
+  None of those alternative assumptions is implicit in this report.
+- [x] Run synthpop 1.9-3 comparisons. The focused riskutility suite with
+  NOT_CRAN=true passed 379 expectations with zero skips and one warning
+  about fabricated key combinations in a privacy-model test. All 50 simPop
+  checks passed separately with the three riskutility versions. The check
+  without riskutility also passed.
+
+### Migration example
+
+Use original key-target pairs (a, yes), (b, yes), (c, no) and synthetic
+pairs (a, yes), (a, yes), (b, yes), (b, no), (d, no). The legacy count is
+3. Only a gives an unambiguous correct guess, so DiSCO and DiSDiO are both
+1/3. No key is unique in both files. The four synthetic rows with key a or
+b match original singletons, giving a copy share of 4/5. Matched CAP is
+(1 + 0.5)/2 = 0.75. Subtracting the synthetic modal share of 0.60 gives
+DCAP of 0.15. Counting the unmatched original as zero yields 50% for
+synthpop DCAPd.
+
+### EU-SILC comparison with synthpop 1.9-3
+
+On the same complete keys and target, repU, DiSCO, DiSDiO and conditional
+TCAP agreed to within 1e-8 percentage points. For matched records, the
+riskutility mean CAP is 54.6477%. Multiplying the unrounded mean by 584/593
+gives 53.8183%, which agrees with synthpop attrib$DCAPd. This comparison
+uses the raw mean before subtracting the baseline. The riskutility
+differential DCAP is 13.8382 percentage points. These checks cover the
+specified examples and do not establish equivalence for all measures or
+input types.

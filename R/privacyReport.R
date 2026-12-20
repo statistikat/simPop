@@ -60,6 +60,13 @@
 #' that the keys determine the original target. Both use all eligible
 #' original rows. Their difference describes originally mixed classes.
 #'
+#' In riskutility 0.2.0 the DiSCO row of \code{disclosure_report()} counted
+#' synthetic rows matching any original key and target. Here DiSCO is a
+#' proportion of original rows. Recompute historical results from the data
+#' to compare rates. Dividing the old count by sample size does not account
+#' for duplicate copies or mixed synthetic targets. These measures give
+#' each eligible record equal weight and apply no logical-rule exclusions.
+#'
 #' TCAP conditional divides correct unambiguous predictions by all
 #' unambiguous predictions. TCAP matched uses all matched original rows.
 #' TCAP certain also requires a unique target in the original key class
