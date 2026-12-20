@@ -59,35 +59,46 @@ NULL
 #'
 NULL
 
-#' Extract and modify variables from population or sample data stored in an
-#' object of class \code{\link{simPopObj-class}}.
+#' Access sample and population data in a simPopObj
 #'
-#' Using \code{\link{samp}} \code{\link{samp<-}} it is possible to extract or
-#' rather modify variables of the sample data within slot \code{data} in slot
-#' \code{sample} of the \code{\link{simPopObj-class}}-object. Using
-#' \code{\link{pop}} \code{\link{pop<-}} it is possible to extract or rather
-#' modify variables of the synthetic population within in slot \code{data} in
-#' slot \code{sample} of the \code{\link{simPopObj-class}}-object.
-#'
+#' Use \code{samp()} and \code{pop()} to extract, add, replace or remove
+#' variables in the sample and synthetic population, respectively.
 #'
 #' @name get_set-methods
 #' @aliases pop pop<- pop,simPopObj-method pop<-,simPopObj-method
-#' samp samp<- samp,simPopObj-method samp<-,simPopObj-method
-#' popData popData,simPopObj-method
-#' sampleData,simPopObj-method
-#' popObj popObj<- popObj<-,simPopObj,dataObj-method popObj,simPopObj-method
-#' sampleData
-#' sampleObj sampleObj<- sampleObj,simPopObj-method sampleObj<-,simPopObj,dataObj-method
-#' tableObj tableObj,simPopObj-method
+#' @aliases samp samp<- samp,simPopObj-method samp<-,simPopObj-method
+#' @aliases popData popData,simPopObj-method
+#' @aliases sampleData,simPopObj-method
+#' @aliases popObj popObj<- popObj<-,simPopObj,dataObj-method popObj,simPopObj-method
+#' @aliases sampleData
+#' @aliases sampleObj sampleObj<- sampleObj,simPopObj-method sampleObj<-,simPopObj,dataObj-method
+#' @aliases tableObj tableObj,simPopObj-method
 #' @docType methods
-#' @param obj An object of class \code{\link{simPopObj-class}}
-#' @param var variable name or index for the variable in slot 'samp' of object
-#' with the slot name to be accessed. If \code{NULL}, the entire dataset
-#' (sample or population) is returned.
-#' @param value Content replacing whatever the variable in slot \code{var} in
-#' \code{obj} currently holds.
-#' @return Returns an object of class \code{\link{simPopObj-class}} with the
-#' appropriate replacement.
+#' @usage
+#' samp(obj, var = NULL)
+#' samp(obj, var) <- value
+#' pop(obj, var = NULL)
+#' pop(obj, var) <- value
+#'
+#' sampleData(object)
+#' popData(object)
+#' sampleObj(object)
+#' sampleObj(object) <- value
+#' popObj(object)
+#' popObj(object) <- value
+#' tableObj(object)
+#' @param obj,object An object of class \code{\link{simPopObj-class}}.
+#' @param var Column names or numeric indices. Use \code{NULL} to extract
+#' all columns. For assignment, specify a single column.
+#' @param value For \code{samp()} and \code{pop()}, the replacement column
+#' or \code{NULL} to remove it. For \code{sampleObj()} and \code{popObj()},
+#' a replacement \code{\link{dataObj-class}} object.
+#' @return \code{samp()} and \code{pop()} return a vector for one selected
+#' column or a data table for multiple or all columns. \code{sampleData()}
+#' and \code{popData()} return the full datasets. \code{sampleObj()} and
+#' \code{popObj()} return the corresponding data objects. \code{tableObj()}
+#' returns the margins table or \code{NULL}. Replacement methods return
+#' the updated \code{\link{simPopObj-class}} object.
 #' @author Bernhard Meindl
 #' @seealso \code{\link{simPopObj-class}},\code{\link{pop}},
 #' \code{\link{pop<-}}, \code{\link{samp<-}}, \code{\link{manageSimPopObj}}
@@ -105,8 +116,8 @@ NULL
 #' samp(simPopObj, var="newVar") <- 1
 #' head(samp(simPopObj, var="newVar"))
 #' ## deleting is also possible
-#' samp(simPopObj, var="newvar") <- NULL
-#' head(samp(simPopObj, var="newvar"))
+#' samp(simPopObj, var="newVar") <- NULL
+#' "newVar" %in% names(samp(simPopObj))
 #' ## extract multiple variables
 #' head(samp(simPopObj, var=c("db030","db040")))
 #'
@@ -115,8 +126,8 @@ NULL
 #' pop(simPopObj, var="newVar") <- 1
 #' head(pop(simPopObj, var="newVar"))
 #' ## deleting is also possible
-#' pop(simPopObj, var="newvar") <- NULL
-#' head(pop(simPopObj, var="newvar"))
+#' pop(simPopObj, var="newVar") <- NULL
+#' "newVar" %in% names(pop(simPopObj))
 #' ## extract multiple variables
 #' head(pop(simPopObj, var=c("db030","db040")))
 #' }
