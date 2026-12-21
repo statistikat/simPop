@@ -123,4 +123,57 @@ if (!requireNamespace("riskutility", quietly = TRUE)) {
   expect_error(privacyReport(obj, "age", compute = "unknown"), "compute")
   expect_error(privacyReport(obj, "age", max_synthetic = -1), "positive integer")
   expect_error(privacyReport(obj, "age", synthetic = y), "already contains")
+
+  # Optional disclosure-view extensions are forwarded only when requested and
+  # only when riskutility exports disclosure_views. Old behavior is preserved
+  # without these arguments.
+  expect_false("views" %in% names(r))
+  expect_false(any(grepl("Disclosure views", capture.output(print(r)))))
+  if (!"disclosure_views" %in% getNamespaceExports("riskutility")) {
+    expect_error(privacyReport(x, "age", "outcome", synthetic = y,
+                               survey_weights = rep(1, nrow(x))), "disclosure_views")
+    expect_error(privacyReport(x, "age", "outcome", synthetic = y,
+                               known = rep(TRUE, nrow(x))), "disclosure_views")
+    expect_error(privacyReport(x, "age", "outcome", synthetic = y, by_key = TRUE),
+                 "disclosure_views")
+  } else {
+    w <- rep(1, nrow(x))
+    k <- rep(TRUE, nrow(x))
+    expect_error(privacyReport(x, "age", "outcome", synthetic = y,
+                               survey_weights = replace(rep(1, nrow(x)), 1, Inf)),
+                 "survey_weights")
+    expect_error(privacyReport(x, "age", "outcome", synthetic = y,
+                               survey_weights = c(-1, rep(1, nrow(x) - 1))),
+                 "survey_weights")
+    expect_error(privacyReport(x, "age", "outcome", synthetic = y,
+                               known = c(TRUE, rep(NA, nrow(x) - 1))), "known")
+    measures <- c("repu","disco","disdio","tcap","dcap")
+    ext <- privacyReport(transform(x, w = w, public = k), "age", "outcome", y,
+                         compute = measures, survey_weights = "w", known = "public", by_key = TRUE)
+    plain <- privacyReport(x, "age", "outcome", y, compute = measures)
+    expect_equal(ext$summary, plain$summary)
+    expect_equal(nrow(ext$views), 41L)
+    expect_true(all(ext$views$status[ext$views$adjusted] == "N/A"))
+    expect_true(is.null(ext$results))
+    expect_false(any(c("survey_weights","known","w","public") %in% names(ext$parameters)))
+    expect_true(any(grepl("Disclosure views", capture.output(print(ext)))))
+    from_obj <- privacyReport(obj, "age", "outcome", compute = measures,
+                              survey_weights = w, known = k, by_key = TRUE)
+    expect_equal(from_obj$views, ext$views)
+    expect_error(privacyReport(x, "age", "outcome", y, survey_weights = "age"), "distinct")
+    expect_error(privacyReport(x, "age", "outcome", y, known = "missing"), "original")
+    expect_error(privacyReport(x, "age", "outcome", y, known = TRUE), "aligned")
+    key_only <- privacyReport(obj, "age", compute = "repu", by_key = TRUE)
+    expect_equal(key_only$views$unit, "key")
+    no_target <- privacyReport(obj, "age", compute = "disco", by_key = TRUE)
+    expect_equal(no_target$summary$status, "SKIPPED")
+  }
+
+  # Invalid extension arguments are rejected with clear errors.
+  expect_error(privacyReport(x, "age", "outcome", synthetic = y,
+                             by_key = NA), "by_key")
+  expect_error(privacyReport(x, "age", "outcome", synthetic = y,
+                             survey_weights = rep(0, nrow(x))), "survey_weights")
+  expect_error(privacyReport(x, "age", "outcome", synthetic = y,
+                             known = rep("yes", nrow(x))), "known")
 }

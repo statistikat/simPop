@@ -32,7 +32,23 @@
 #'   confidential records. The default retains only aggregate summaries.
 #' @param distance_method Distance used for nearest neighbours.
 #' @param rapid_model Attacker model passed to the RAPID measure.
+#' @param survey_weights Original survey weights as a numeric vector or column
+#'   name. Values must be finite and nonnegative with positive total.
+#' @param known Logical vector or original column name. TRUE flags a target
+#'   already known by logical inference. Missing flags are invalid.
+#' @param by_key Include distinct original key proportions for repU, DiSCO
+#'   and DiSDiO. Each key contributes once if any eligible row qualifies.
 #' @details
+#' These options require a version of riskutility exporting
+#' \code{disclosure_views}. Vectors follow original row order, including
+#' \code{sampleData(x)} for simPopObj inputs. The optional \code{views}
+#' table supplements the unweighted summary. Survey weights apply only to
+#' original record contributions. Synthetic predictions and singleton counts
+#' use observed rows. Known targets leave the adjusted attribution scoring
+#' set after determining class homogeneity. Key proportions give each
+#' distinct eligible original key equal weight. Unmatched keys remain in
+#' the denominators of DiSCO and DiSDiO. Undefined rates have status N/A.
+#'
 #' \code{compute = "all"} requests all groups. Individual names can be mixed
 #' with groups. The first four groups use \code{riskutility::disclosure_report}.
 #' \describe{
@@ -64,8 +80,8 @@
 #' synthetic rows matching any original key and target. Here DiSCO is a
 #' proportion of original rows. Recompute historical results from the data
 #' to compare rates. Dividing the old count by sample size does not account
-#' for duplicate copies or mixed synthetic targets. These measures give
-#' each eligible record equal weight and apply no logical-rule exclusions.
+#' for duplicate copies or mixed synthetic targets. The default summary
+#' gives each eligible record equal weight and applies no logical exclusions.
 #'
 #' TCAP conditional divides correct unambiguous predictions by all
 #' unambiguous predictions. TCAP matched uses all matched original rows.
@@ -91,12 +107,13 @@
 #' and robust Mahalanobis risks. With one numeric column only the interval
 #' method is available. Individual risk uses the sample method if the
 #' combined model fails. The reference column identifies this fallback.
-#' Results are unweighted. Large populations can make pairwise distances
+#' The standard summary is unweighted. Large populations can make pairwise distances
 #' expensive. Use \code{compute} to select measures. Status flags from
 #' \pkg{riskutility} are diagnostics, not a guarantee of anonymity.
 #' @return A \code{privacyReport} list with a printable \code{summary} data
 #'   frame, input sizes and settings in \code{parameters}, diagnostic
-#'   \code{messages}, and optionally \code{results}. Additional measures
+#'   \code{messages}, optional aggregate \code{views}, and optionally
+#'   individual measure \code{results}. Additional measures
 #'   without a pass threshold are labelled \code{INFO}. Missing inputs are
 #'   marked \code{SKIPPED} and failed computations \code{ERROR}.
 #' @examples
@@ -105,6 +122,13 @@
 #'   synthetic <- original[rep(1:10, 3), ]
 #'   privacyReport(original, "age", "outcome", synthetic = synthetic,
 #'                 compute = c("kanonymity", "ims", "repu", "mutualInformation"))
+#'   if ("disclosure_views" %in% getNamespaceExports("riskutility")) {
+#'     original$w <- rep(c(1, 2), 10)
+#'     report <- privacyReport(original, "age", "outcome", synthetic,
+#'                             compute = c("disco", "disdio"), by_key = TRUE,
+#'                             survey_weights = "w")
+#'     report$views
+#'   }
 #' }
 #' @export
 privacyReport <- function(x, key_vars, target_var = NULL, synthetic = NULL,
@@ -112,7 +136,8 @@ privacyReport <- function(x, key_vars, target_var = NULL, synthetic = NULL,
                           seed = 1L, max_synthetic = NULL, linkage_id = NULL,
                           sensitivity = NULL, visibility = NULL,
                           anonymity_matrix = NULL, details = FALSE,
-                          distance_method = c("gower", "euclidean"), rapid_model = "rf") {
+                          distance_method = c("gower", "euclidean"), rapid_model = "rf",
+                          survey_weights = NULL, known = NULL, by_key = FALSE) {
   distance_method <- match.arg(distance_method)
   if (!requireNamespace("riskutility", quietly = TRUE) ||
       utils::packageVersion("riskutility") < "0.2.0") {
@@ -120,10 +145,19 @@ privacyReport <- function(x, key_vars, target_var = NULL, synthetic = NULL,
   }
   if (!is.logical(details) || length(details) != 1L || is.na(details))
     stop("details must be TRUE or FALSE.")
+  if (!is.logical(by_key) || length(by_key) != 1L || is.na(by_key))
+    stop("by_key must be TRUE or FALSE.")
   if (inherits(x, "simPopObj")) {
     if (!is.null(synthetic)) stop("A simPopObj already contains the synthetic population.")
     synthetic <- popData(x)
     x <- sampleData(x)
+  }
+  extensions <- !is.null(survey_weights) || !is.null(known) || isTRUE(by_key)
+  views_supported <- "disclosure_views" %in% getNamespaceExports("riskutility")
+  if (extensions && !views_supported) {
+    stop("Installed riskutility does not support disclosure views. ",
+         "Install a riskutility version exporting disclosure_views to use ",
+         "survey_weights, known or by_key.")
   }
   if (is.null(distance_vars)) distance_vars <- c(key_vars, target_var)
   check_names <- function(v, arg, single = FALSE) {
@@ -137,6 +171,10 @@ privacyReport <- function(x, key_vars, target_var = NULL, synthetic = NULL,
   if (any(target_var %in% key_vars)) stop("target_var must be distinct from key_vars.")
   check_names(distance_vars, "distance_vars")
   vars <- unique(c(key_vars, target_var, distance_vars))
+  if (!is.null(linkage_id)) {
+    check_names(linkage_id, "linkage_id", TRUE)
+    if (linkage_id %in% vars) stop("Exclude linkage_id from the analysis variables.")
+  }
   check_frame <- function(z, name) {
     if (!is.data.frame(z) || !nrow(z) || anyDuplicated(names(z))) {
       stop(name, " must be a non-empty data frame with unique column names.")
@@ -147,9 +185,27 @@ privacyReport <- function(x, key_vars, target_var = NULL, synthetic = NULL,
   check_frame(x, "Original data")
   check_frame(synthetic, "Synthetic data")
   if (!is.null(holdout)) check_frame(holdout, "Holdout")
-  if (!is.null(linkage_id)) {
-    check_names(linkage_id, "linkage_id", TRUE)
-    if (linkage_id %in% vars) stop("Exclude linkage_id from the analysis variables.")
+  if (extensions) {
+    resolve <- function(z, arg) {
+      if (is.null(z)) return(NULL)
+      if (is.character(z)) {
+        check_names(z, arg, TRUE)
+        if (!z %in% names(x) || z %in% c(vars, linkage_id))
+          stop(arg, " must name an original column distinct from the analysis and linkage variables.")
+        z <- x[[z]]
+      }
+      if (!is.null(dim(z)) || length(z) != nrow(x))
+        stop(arg, " must be a vector aligned with the original rows.")
+      z
+    }
+    survey_weights <- resolve(survey_weights, "survey_weights")
+    known <- resolve(known, "known")
+    if (!is.null(survey_weights) &&
+        (!is.numeric(survey_weights) || any(!is.finite(survey_weights)) ||
+         any(survey_weights < 0) || !is.finite(sum(survey_weights)) || sum(survey_weights) <= 0))
+      stop("survey_weights must be finite and nonnegative with positive finite sum.")
+    if (!is.null(known) && (!is.logical(known) || anyNA(known)))
+      stop("known must be a logical vector without missing values.")
   }
 
   groups <- list(
@@ -214,12 +270,19 @@ privacyReport <- function(x, key_vars, target_var = NULL, synthetic = NULL,
     native <- setdiff(native, legacy)
   }
   fallback <- FALSE
+  views <- NULL
   if (length(native)) {
+    args <- list(original, released, key_vars = key_vars,
+      target_var = target_var, holdout = holdout, distance_vars = distance_vars,
+      compute = native, seed = seed, verbose = TRUE,
+      distance_method = distance_method, rapid_model = rapid_model)
+    if (extensions) {
+      if (!is.null(survey_weights)) args$survey_weights <- survey_weights
+      if (!is.null(known)) args$known <- known
+      if (isTRUE(by_key)) args$by_key <- by_key
+    }
     report <- withCallingHandlers(
-      riskutility::disclosure_report(original, released, key_vars = key_vars,
-        target_var = target_var, holdout = holdout, distance_vars = distance_vars,
-        compute = native, seed = seed, verbose = TRUE,
-        distance_method = distance_method, rapid_model = rapid_model),
+      do.call(riskutility::disclosure_report, args),
       message = function(m) {
         msg <- trimws(conditionMessage(m))
         if (!startsWith(msg, "Computing ")) messages <<- c(messages, msg)
@@ -229,8 +292,11 @@ privacyReport <- function(x, key_vars, target_var = NULL, synthetic = NULL,
     fallback <- any(failed)
     rows$disclosure <- report$summary[!failed, , drop = FALSE]
     if (details) results <- report$results
+    if (extensions && !is.null(report$views)) views <- report$views
   }
 
+  if (extensions && !length(native))
+    messages <- c(messages, "No applicable disclosure views for the selected measures and target.")
   if (length(legacy)) {
     extra <- privacyLegacyRates(original, released, key_vars, target_var, legacy, add)
     if (details) results <- c(results, extra)
@@ -315,8 +381,10 @@ privacyReport <- function(x, key_vars, target_var = NULL, synthetic = NULL,
                      distance_vars = distance_vars, seed = seed, internal_split = split,
                      n_holdout = if (!is.null(holdout)) nrow(holdout),
                      version = as.character(utils::packageVersion("riskutility")))
-  structure(list(summary = tab, parameters = parameters, messages = messages,
-                 results = if (details) results), class = "privacyReport")
+  out <- list(summary = tab, parameters = parameters, messages = messages,
+              results = if (details) results)
+  if (extensions && !is.null(views)) out$views <- views
+  structure(out, class = "privacyReport")
 }
 
 # Older releases expose the counts through repu() and tcap() but do not
@@ -481,6 +549,10 @@ print.privacyReport <- function(x, ...) {
     format(c(label, ifelse(is.na(values), "-", as.character(values))), justify = "left")
   }, names(tab), tab)
   writeLines(do.call(paste, c(unname(columns), list(sep = "  "))))
+  if (!is.null(x$views)) {
+    cat("Disclosure views:\n")
+    print(x$views, row.names = FALSE)
+  }
   if (length(x$messages)) cat(paste(unique(x$messages), collapse = "\n"), "\n")
   invisible(x)
 }

@@ -20,7 +20,10 @@ privacyReport(
   anonymity_matrix = NULL,
   details = FALSE,
   distance_method = c("gower", "euclidean"),
-  rapid_model = "rf"
+  rapid_model = "rf",
+  survey_weights = NULL,
+  known = NULL,
+  by_key = FALSE
 )
 }
 \arguments{
@@ -67,11 +70,21 @@ confidential records. The default retains only aggregate summaries.}
 \item{distance_method}{Distance used for nearest neighbours.}
 
 \item{rapid_model}{Attacker model passed to the RAPID measure.}
+
+\item{survey_weights}{Original survey weights as a numeric vector or column
+name. Values must be finite and nonnegative with positive total.}
+
+\item{known}{Logical vector or original column name. TRUE flags a target
+already known by logical inference. Missing flags are invalid.}
+
+\item{by_key}{Include distinct original key proportions for repU, DiSCO
+and DiSDiO. Each key contributes once if any eligible row qualifies.}
 }
 \value{
 A \code{privacyReport} list with a printable \code{summary} data
   frame, input sizes and settings in \code{parameters}, diagnostic
-  \code{messages}, and optionally \code{results}. Additional measures
+  \code{messages}, optional aggregate \code{views}, and optionally
+  individual measure \code{results}. Additional measures
   without a pass threshold are labelled \code{INFO}. Missing inputs are
   marked \code{SKIPPED} and failed computations \code{ERROR}.
 }
@@ -80,6 +93,16 @@ Run the disclosure measures in the optional package \pkg{riskutility}
 and summarize additional privacy and information measures in one table.
 }
 \details{
+These options require a version of riskutility exporting
+\code{disclosure_views}. Vectors follow original row order, including
+\code{sampleData(x)} for simPopObj inputs. The optional \code{views}
+table supplements the unweighted summary. Survey weights apply only to
+original record contributions. Synthetic predictions and singleton counts
+use observed rows. Known targets leave the adjusted attribution scoring
+set after determining class homogeneity. Key proportions give each
+distinct eligible original key equal weight. Unmatched keys remain in
+the denominators of DiSCO and DiSDiO. Undefined rates have status N/A.
+
 \code{compute = "all"} requests all groups. Individual names can be mixed
 with groups. The first four groups use \code{riskutility::disclosure_report}.
 \describe{
@@ -111,8 +134,8 @@ In riskutility 0.2.0 the DiSCO row of \code{disclosure_report()} counted
 synthetic rows matching any original key and target. Here DiSCO is a
 proportion of original rows. Recompute historical results from the data
 to compare rates. Dividing the old count by sample size does not account
-for duplicate copies or mixed synthetic targets. These measures give
-each eligible record equal weight and apply no logical-rule exclusions.
+for duplicate copies or mixed synthetic targets. The default summary
+gives each eligible record equal weight and applies no logical exclusions.
 
 TCAP conditional divides correct unambiguous predictions by all
 unambiguous predictions. TCAP matched uses all matched original rows.
@@ -138,7 +161,7 @@ dRisk uses the numeric distance columns and reports the larger of interval
 and robust Mahalanobis risks. With one numeric column only the interval
 method is available. Individual risk uses the sample method if the
 combined model fails. The reference column identifies this fallback.
-Results are unweighted. Large populations can make pairwise distances
+The standard summary is unweighted. Large populations can make pairwise distances
 expensive. Use \code{compute} to select measures. Status flags from
 \pkg{riskutility} are diagnostics, not a guarantee of anonymity.
 }
@@ -148,5 +171,12 @@ if (requireNamespace("riskutility", quietly = TRUE)) {
   synthetic <- original[rep(1:10, 3), ]
   privacyReport(original, "age", "outcome", synthetic = synthetic,
                 compute = c("kanonymity", "ims", "repu", "mutualInformation"))
+  if ("disclosure_views" \%in\% getNamespaceExports("riskutility")) {
+    original$w <- rep(c(1, 2), 10)
+    report <- privacyReport(original, "age", "outcome", synthetic,
+                            compute = c("disco", "disdio"), by_key = TRUE,
+                            survey_weights = "w")
+    report$views
+  }
 }
 }
