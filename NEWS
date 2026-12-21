@@ -1,4 +1,14 @@
 Changes in development
+  * Added privacyReport() for simPopObj objects and paired original and
+    synthetic datasets, using the optional riskutility package. It reports
+    key-based repU, original-record DiSCO and DiSDiO, TCAP variants and
+    coverage, and CAP alongside its baseline and DCAP. DiSCO is an
+    unweighted original-record proportion. The riskutility 0.2.0 report
+    used a synthetic match count, so historical comparisons require
+    recalculation. Use survey_weights, known or by_key for a separate
+    table of survey estimates, exclusions for externally known targets
+    or distinct-key rates. These options require riskutility with
+    disclosure_views().
   * Added method "tabicl2" to simCategorical() and simContinuous() via VIM,
     with systematic resampling to account for survey weights.
   * simContinuous() samples TabICL2 predictive quantiles by default.

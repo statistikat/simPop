@@ -38,6 +38,7 @@ Imports:
     xgboost (>= 3.1.2.1),
     partykit
 Suggests:
+    riskutility (>= 0.2.0),
     mlr3,
     mlr3learners,
     mlr3pipelines,
@@ -74,6 +75,7 @@ Collate:
     'ipu.r'
     'meanWt.R'
     'printFunctions.R'
+    'privacyReport.R'
     'quantileWt.R'
     'sampHH.R'
     'RcppExports.R'
